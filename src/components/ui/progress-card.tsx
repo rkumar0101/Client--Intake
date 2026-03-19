@@ -1,15 +1,15 @@
 type ProgressCardProps = {
   percent: number;
   left: number;
-  answeredRequired: number;
-  totalRequired: number;
+  answered: number;
+  total: number;
 };
 
 export default function ProgressCard({
   percent,
   left,
-  answeredRequired,
-  totalRequired,
+  answered,
+  total,
 }: ProgressCardProps) {
   return (
     <div className="rounded-[26px] border border-white/10 bg-white/[0.04] p-5 shadow-xl backdrop-blur">
@@ -37,10 +37,10 @@ export default function ProgressCard({
       <div className="mt-4 grid grid-cols-2 gap-3">
         <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
           <p className="text-xs uppercase tracking-wide text-zinc-500">
-            Required done
+            Fields filled
           </p>
           <p className="mt-1 text-xl font-semibold text-white">
-            {answeredRequired}/{totalRequired}
+            {answered}/{total}
           </p>
         </div>
 
@@ -49,10 +49,20 @@ export default function ProgressCard({
             Status
           </p>
           <p className="mt-1 text-xl font-semibold text-white">
-            {percent === 100 ? "Ready" : percent >= 70 ? "Almost done" : "In progress"}
+            {percent === 100
+              ? "Ready"
+              : percent >= 75
+              ? "Almost done"
+              : percent >= 40
+              ? "Good progress"
+              : "Just started"}
           </p>
         </div>
       </div>
+
+      <p className="mt-4 text-xs leading-5 text-zinc-500">
+        Nothing is mandatory. This score only shows how much information has been filled.
+      </p>
     </div>
   );
 }

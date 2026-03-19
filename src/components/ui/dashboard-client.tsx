@@ -10,13 +10,17 @@ import {
   formSections,
   getCompletion,
   getSectionCompletion,
+  isFieldVisible,
+  readMultiValue,
+  writeMultiValue,
+  type FieldOption,
   type FormField,
   type FormState,
   type UploadItem,
   type UploadState,
 } from "@/lib/form-schema";
 
-const STORAGE_KEY = "client_portal_text_backup_v1";
+const STORAGE_KEY = "client_portal_text_backup_v4";
 
 export default function DashboardClient() {
   const router = useRouter();
@@ -28,6 +32,7 @@ export default function DashboardClient() {
   const [isBooting, setIsBooting] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [uploadingField, setUploadingField] = useState("");
+  const [openSelectName, setOpenSelectName] = useState<string | null>(null);
 
   const completion = useMemo(() => getCompletion(formData, uploads), [formData, uploads]);
 
@@ -50,10 +55,12 @@ export default function DashboardClient() {
           setUploads((data.uploads || {}) as UploadState);
 
           if (data.updatedAt) {
-            setLastSavedText(`Saved to Google Sheets on ${new Date(data.updatedAt).toLocaleString()}`);
-            setStatusText("Loaded from Google Sheets.");
+            setLastSavedText(
+              `Saved to Google Sheets on ${new Date(data.updatedAt).toLocaleString()}`
+            );
+            setStatusText("Loaded saved data from Google Sheets.");
           } else {
-            setStatusText("No saved Google Sheets data found yet.");
+            setStatusText("No saved form data found yet.");
           }
         } else {
           const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -95,12 +102,61 @@ export default function DashboardClient() {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(formData));
   }, [formData, isBooting]);
 
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      const target = event.target as HTMLElement;
+      if (!target.closest("[data-select-root='true']")) {
+        setOpenSelectName(null);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      formData.whatsappSameAsPhone === "yes" &&
+      formData.primaryPhone &&
+      formData.whatsappNumber !== formData.primaryPhone
+    ) {
+      setFormData((prev) => ({
+        ...prev,
+        whatsappNumber: prev.primaryPhone,
+      }));
+    }
+  }, [formData.whatsappSameAsPhone, formData.primaryPhone, formData.whatsappNumber]);
+
   function updateValue(name: string, value: string) {
     setFormData((prev) => ({
       ...prev,
       [name]: value,
     }));
-    setStatusText("Text updated. Click Save draft to push changes to Google Sheets.");
+    setStatusText("Changes updated in the browser. Click Save draft when you are ready.");
+  }
+
+  function clearValue(name: string) {
+    setFormData((prev) => ({
+      ...prev,
+      [name]: "",
+    }));
+    setStatusText("Selection cleared.");
+  }
+
+  function toggleCheckboxValue(name: string, value: string) {
+    const current = readMultiValue(formData[name] || "");
+    const next = current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value];
+
+    setFormData((prev) => ({
+      ...prev,
+      [name]: writeMultiValue(next),
+    }));
+
+    setStatusText("Selection updated. Click Save draft when you are ready.");
   }
 
   async function handleFileSelect(fieldName: string, newFiles: File[], multiple?: boolean) {
@@ -138,10 +194,9 @@ export default function DashboardClient() {
         };
       });
 
-      setStatusText("Upload complete. Click Save draft to store file links in Google Sheets.");
+      setStatusText("Upload complete. Click Save draft to store the file links in Google Sheets.");
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Upload failed.";
+      const message = error instanceof Error ? error.message : "Upload failed.";
       setStatusText(message);
       alert(message);
     } finally {
@@ -191,8 +246,7 @@ export default function DashboardClient() {
       );
       setStatusText("Saved successfully to Google Sheets.");
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Save failed.";
+      const message = error instanceof Error ? error.message : "Save failed.";
       setStatusText(message);
       alert(message);
     } finally {
@@ -220,6 +274,207 @@ export default function DashboardClient() {
     router.refresh();
   }
 
+  function optionCardClass(selected: boolean) {
+    return selected
+      ? "border-blue-500/40 bg-blue-500/15 text-white"
+      : "border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20";
+  }
+
+  function renderSelect(field: FormField) {
+    const options = field.options || [];
+    const selected = options.find((option) => option.value === (formData[field.name] || ""));
+    const isOpen = openSelectName === field.name;
+
+    return (
+      <div className="rounded-3xl border border-white/10 bg-black/20 p-4 min-w-0">
+        <label className="mb-2 block text-sm font-medium text-zinc-100">
+          {field.label}
+        </label>
+
+        <div data-select-root="true" className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenSelectName(isOpen ? null : field.name)}
+            className="flex w-full items-center justify-between rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left text-sm text-white"
+          >
+            <span className={selected ? "text-white" : "text-zinc-500"}>
+              {selected?.label || field.placeholder || "Select an option"}
+            </span>
+            <span className="ml-3 text-zinc-400">{isOpen ? "▴" : "▾"}</span>
+          </button>
+
+          {isOpen ? (
+            <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-30 max-h-72 overflow-auto rounded-2xl border border-white/10 bg-zinc-950 shadow-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  clearValue(field.name);
+                  setOpenSelectName(null);
+                }}
+                className="w-full border-b border-white/10 px-4 py-3 text-left text-sm text-zinc-400 hover:bg-white/[0.04]"
+              >
+                Clear selection
+              </button>
+
+              {options.map((option) => {
+                const optionSelected = option.value === formData[field.name];
+
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => {
+                      updateValue(field.name, option.value);
+                      setOpenSelectName(null);
+                    }}
+                    className={`w-full px-4 py-3 text-left text-sm transition ${
+                      optionSelected
+                        ? "bg-blue-500/15 text-white"
+                        : "text-zinc-300 hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <span>{option.label}</span>
+                      {optionSelected ? (
+                        <span className="text-blue-300">✓</span>
+                      ) : null}
+                    </div>
+                    {option.description ? (
+                      <p className="mt-1 text-xs text-zinc-500">{option.description}</p>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        {field.helperText ? (
+          <p className="mt-2 text-xs leading-5 text-zinc-500">{field.helperText}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderRadio(field: FormField) {
+    return (
+      <div className="rounded-3xl border border-white/10 bg-black/20 p-4 min-w-0">
+        <label className="mb-3 block text-sm font-medium text-zinc-100">
+          {field.label}
+        </label>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(field.options || []).map((option) => {
+            const selected = (formData[field.name] || "") === option.value;
+
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => updateValue(field.name, option.value)}
+                className={`rounded-2xl border px-4 py-3 text-left transition ${optionCardClass(
+                  selected
+                )}`}
+              >
+                <p className="text-sm font-medium">{option.label}</p>
+                {option.description ? (
+                  <p className="mt-1 text-xs text-zinc-400">{option.description}</p>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {field.helperText ? (
+          <p className="mt-2 text-xs leading-5 text-zinc-500">{field.helperText}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderCheckboxGroup(field: FormField) {
+    const selectedValues = readMultiValue(formData[field.name] || "");
+
+    return (
+      <div className="rounded-3xl border border-white/10 bg-black/20 p-4 min-w-0">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <label className="block text-sm font-medium text-zinc-100">
+            {field.label}
+          </label>
+          <span className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs text-zinc-400">
+            {selectedValues.length} selected
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3">
+          {(field.options || []).map((option) => {
+            const selected = selectedValues.includes(option.value);
+
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => toggleCheckboxValue(field.name, option.value)}
+                className={`min-w-0 rounded-2xl border px-4 py-3 text-left transition ${optionCardClass(
+                  selected
+                )}`}
+              >
+                <p className="break-words text-sm font-medium">{option.label}</p>
+                {option.description ? (
+                  <p className="mt-1 text-xs text-zinc-400">{option.description}</p>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {field.helperText ? (
+          <p className="mt-2 text-xs leading-5 text-zinc-500">{field.helperText}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderTextInput(field: FormField) {
+    return (
+      <div className="rounded-3xl border border-white/10 bg-black/20 p-4 min-w-0">
+        <label className="mb-2 block text-sm font-medium text-zinc-100">
+          {field.label}
+        </label>
+        <input
+          type={field.type}
+          value={formData[field.name] || ""}
+          onChange={(e) => updateValue(field.name, e.target.value)}
+          placeholder={field.placeholder}
+          className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-zinc-500"
+        />
+        {field.helperText ? (
+          <p className="mt-2 text-xs leading-5 text-zinc-500">{field.helperText}</p>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderTextarea(field: FormField) {
+    return (
+      <div className="rounded-3xl border border-white/10 bg-black/20 p-4 min-w-0">
+        <label className="mb-2 block text-sm font-medium text-zinc-100">
+          {field.label}
+        </label>
+        <textarea
+          rows={5}
+          value={formData[field.name] || ""}
+          onChange={(e) => updateValue(field.name, e.target.value)}
+          placeholder={field.placeholder}
+          className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-zinc-500"
+        />
+        {field.helperText ? (
+          <p className="mt-2 text-xs leading-5 text-zinc-500">{field.helperText}</p>
+        ) : null}
+      </div>
+    );
+  }
+
   function renderField(field: FormField) {
     if (field.type === "image") {
       return (
@@ -230,7 +485,6 @@ export default function DashboardClient() {
               ? "Uploading to Google Drive..."
               : field.helperText
           }
-          required={field.required}
           multiple={field.multiple}
           files={uploads[field.name] || []}
           onFilesSelected={(files) =>
@@ -242,42 +496,22 @@ export default function DashboardClient() {
     }
 
     if (field.type === "textarea") {
-      return (
-        <div className="rounded-3xl border border-white/10 bg-black/20 p-4">
-          <label className="mb-2 block text-sm font-medium text-zinc-100">
-            {field.label} {field.required ? <span className="text-red-300">*</span> : null}
-          </label>
-          <textarea
-            rows={5}
-            value={formData[field.name] || ""}
-            onChange={(e) => updateValue(field.name, e.target.value)}
-            placeholder={field.placeholder}
-            className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-zinc-500"
-          />
-          {field.helperText ? (
-            <p className="mt-2 text-xs text-zinc-500">{field.helperText}</p>
-          ) : null}
-        </div>
-      );
+      return renderTextarea(field);
     }
 
-    return (
-      <div className="rounded-3xl border border-white/10 bg-black/20 p-4">
-        <label className="mb-2 block text-sm font-medium text-zinc-100">
-          {field.label} {field.required ? <span className="text-red-300">*</span> : null}
-        </label>
-        <input
-          type={field.type}
-          value={formData[field.name] || ""}
-          onChange={(e) => updateValue(field.name, e.target.value)}
-          placeholder={field.placeholder}
-          className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder:text-zinc-500"
-        />
-        {field.helperText ? (
-          <p className="mt-2 text-xs text-zinc-500">{field.helperText}</p>
-        ) : null}
-      </div>
-    );
+    if (field.type === "select") {
+      return renderSelect(field);
+    }
+
+    if (field.type === "radio") {
+      return renderRadio(field);
+    }
+
+    if (field.type === "checkbox-group") {
+      return renderCheckboxGroup(field);
+    }
+
+    return renderTextInput(field);
   }
 
   if (isBooting) {
@@ -295,23 +529,24 @@ export default function DashboardClient() {
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-6">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-6 min-w-0">
           <div className="overflow-hidden rounded-[30px] border border-white/10 bg-gradient-to-br from-blue-500/15 via-white/[0.04] to-emerald-500/10 p-6 shadow-2xl">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm uppercase tracking-[0.2em] text-blue-300">
                   Client Dashboard
                 </p>
                 <h1 className="mt-3 text-3xl font-semibold text-white sm:text-4xl">
-                  Fill the full website content and image details
+                  Fill your website and photo details
                 </h1>
-                <p className="mt-3 max-w-2xl text-sm text-zinc-300 sm:text-base">
-                  Required fields increase the completion score first. Images upload directly to your Google Drive.
+                <p className="mt-3 max-w-3xl text-sm text-zinc-300 sm:text-base">
+                  Nothing is mandatory in this form. Choose options where possible.
+                  Add text only where needed. You can come back later and update it again.
                 </p>
               </div>
 
-              <div className="flex flex-wrap gap-3">
+              <div className="flex flex-wrap gap-1">
                 <a
                   href="/google-connect"
                   className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-100"
@@ -343,7 +578,7 @@ export default function DashboardClient() {
               </div>
             </div>
 
-            <div className="mt-5 grid gap-4 md:grid-cols-3">
+            <div className="mt-5 grid gap-4 md:grid-cols-2">
               <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
                 <p className="text-xs uppercase tracking-wide text-zinc-500">Status</p>
                 <p className="mt-2 text-sm font-medium text-white">{statusText}</p>
@@ -352,16 +587,17 @@ export default function DashboardClient() {
                 <p className="text-xs uppercase tracking-wide text-zinc-500">Last saved</p>
                 <p className="mt-2 text-sm font-medium text-white">{lastSavedText}</p>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
-                <p className="text-xs uppercase tracking-wide text-zinc-500">Upload note</p>
+              {/* <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+                <p className="text-xs uppercase tracking-wide text-zinc-500">Quick note</p>
                 <p className="mt-2 text-sm font-medium text-white">
-                  Removing an image from this form does not delete it from Drive.
+                  Images upload to Google Drive when selected. Text is saved to Google Sheets when you click Save draft.
                 </p>
-              </div>
+              </div> */}
             </div>
           </div>
 
           {formSections.map((section) => {
+            const visibleFields = section.fields.filter((field) => isFieldVisible(field, formData));
             const sectionProgress = getSectionCompletion(section, formData, uploads);
 
             return (
@@ -369,7 +605,7 @@ export default function DashboardClient() {
                 key={section.id}
                 title={section.title}
                 description={section.description}
-                badge={`${sectionProgress.answered}/${sectionProgress.total} done`}
+                badge={`${sectionProgress.answered}/${sectionProgress.total} filled`}
               >
                 <div className="mb-5 h-2 overflow-hidden rounded-full bg-white/10">
                   <div
@@ -379,13 +615,15 @@ export default function DashboardClient() {
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
-                  {section.fields.map((field) => (
+                  {visibleFields.map((field) => (
                     <div
                       key={field.name}
                       className={
-                        field.type === "image" || field.type === "textarea"
-                          ? "md:col-span-2"
-                          : ""
+                        field.type === "image" ||
+                        field.type === "textarea" ||
+                        field.type === "checkbox-group"
+                          ? "min-w-0 md:col-span-2"
+                          : "min-w-0"
                       }
                     >
                       {renderField(field)}
@@ -401,26 +639,41 @@ export default function DashboardClient() {
           <ProgressCard
             percent={completion.percent}
             left={completion.left}
-            answeredRequired={completion.answeredRequired}
-            totalRequired={completion.totalRequired}
+            answered={completion.answered}
+            total={completion.total}
           />
 
           <div className="rounded-[26px] border border-white/10 bg-white/[0.04] p-5 shadow-xl backdrop-blur">
-            <h3 className="text-lg font-semibold text-white">Save flow</h3>
+            <h3 className="text-lg font-semibold text-white">How to take photos</h3>
             <div className="mt-4 space-y-3 text-sm text-zinc-400">
-              <p>Text changes stay in the browser as backup while you type.</p>
-              <p>Images upload directly to Google Drive when selected.</p>
-              <p>Click Save draft to push text and image links to Google Sheets.</p>
+              <p>Clean the gym before taking photos.</p>
+              <p>Turn on all lights and use natural light if possible.</p>
+              <p>Do not use heavy filters.</p>
+              <p>Keep the camera straight and send clear photos only.</p>
+              <p>Take wide photos for the website and portrait photos for trainers.</p>
+              <p>Take some square and vertical photos for social media use.</p>
+              <p>Upload member or transformation photos only if you have permission.</p>
             </div>
           </div>
 
           <div className="rounded-[26px] border border-white/10 bg-white/[0.04] p-5 shadow-xl backdrop-blur">
-            <h3 className="text-lg font-semibold text-white">Image tips</h3>
+            <h3 className="text-lg font-semibold text-white">Photo examples</h3>
             <div className="mt-4 space-y-3 text-sm text-zinc-400">
-              <p>Use wide photos for hero and gallery.</p>
-              <p>Use portrait or action shots for trainer images.</p>
-              <p>Keep logo PNG clear and high quality.</p>
-              <p>Avoid dark and blurry uploads.</p>
+              <p>Main homepage photo: one strong wide photo of the gym.</p>
+              <p>Trainer photo: one clear photo facing camera and one coaching photo.</p>
+              <p>Gallery photo: machines, weights, cardio, and open workout space.</p>
+              <p>Social photo: square or vertical photo with good light.</p>
+              <p>Entrance photo: one clean front photo of the gym.</p>
+            </div>
+          </div>
+
+          <div className="rounded-[26px] border border-white/10 bg-white/[0.04] p-5 shadow-xl backdrop-blur">
+            <h3 className="text-lg font-semibold text-white">Best order to fill</h3>
+            <div className="mt-4 space-y-3 text-sm text-zinc-400">
+              <p>Start with brand basics, contact details, and homepage details.</p>
+              <p>Then fill pricing, trainers, timings, and reviews.</p>
+              <p>Upload photos after that.</p>
+              <p>Click Save draft whenever you stop.</p>
             </div>
           </div>
         </aside>
